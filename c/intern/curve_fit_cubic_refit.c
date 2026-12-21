@@ -1618,11 +1618,11 @@ int curve_fit_cubic_to_points_refit_db(
 			}
 		}
 
-		if (is_cyclic == false && knots_len > 1) {
-			corner_index_array[c_index++] = k_index;
-			k_index++;
+		if (is_cyclic == false) {
+			corner_index_array[c_index++] = (knots_len > 1) ? k_index++ : 0;
 		}
 
+		assert(k_index == knots_len_remaining);
 		assert(c_index == *r_corner_index_len);
 		*r_corner_index_array = corner_index_array;
 	}

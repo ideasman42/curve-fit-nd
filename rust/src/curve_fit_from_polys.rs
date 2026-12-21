@@ -87,7 +87,7 @@ pub fn fit_poly_single(
     corner_angle: f64,
     use_optimize_exhaustive: bool,
 ) -> (Vec<f64>, Vec<usize>) {
-    fit_poly_single_with_corners(
+    let (cubic_array, orig_indices, _corner_indices) = fit_poly_single_with_corners(
         points_orig,
         dims,
         is_cyclic,
@@ -95,12 +95,17 @@ pub fn fit_poly_single(
         corner_angle,
         use_optimize_exhaustive,
         None,
-    )
+    );
+    (cubic_array, orig_indices)
 }
 
 /// Fit cubic bezier curves to a single polygon with optional pre-defined corners.
 ///
 /// See [`fit_poly_single`] for basic documentation.
+///
+/// Also returns the indices of corners in the resulting curve,
+/// for non-cyclic curves this always includes both end-points.
+/// Empty when corner detection is disabled and no corners are passed.
 pub fn fit_poly_single_with_corners(
     points_orig: &[f64],
     dims: usize,
@@ -109,7 +114,7 @@ pub fn fit_poly_single_with_corners(
     corner_angle: f64,
     use_optimize_exhaustive: bool,
     corners: Option<&[usize]>,
-) -> (Vec<f64>, Vec<usize>) {
+) -> (Vec<f64>, Vec<usize>, Vec<usize>) {
     use std::borrow::Cow;
 
     let points_len = points_orig.len() / dims;
@@ -312,7 +317,7 @@ pub fn fit_poly_single_with_corners(
             );
     }
 
-    debug_assert!(knots_len_remaining >= 2);
+    debug_assert!(knots_len_remaining >= knots_len.min(2));
 
     if USE_REFIT {
         refine_refit::curve_incremental_simplify_refit(
@@ -320,7 +325,41 @@ pub fn fit_poly_single_with_corners(
             sq(error_threshold), use_optimize_exhaustive, USE_REFIT_REMOVE);
     }
 
-    debug_assert!(knots_len_remaining >= 2);
+    debug_assert!(knots_len_remaining >= knots_len.min(2));
+
+    let mut corner_indices: Vec<usize> = Vec::new();
+    if use_corner || corners.is_some() {
+        let knots_len_clamped = if is_cyclic { knots_len } else { knots_len - 1 };
+        let mut k_index = 0;
+        let mut i = 0;
+
+        if !is_cyclic {
+            corner_indices.push(k_index);
+            k_index += 1;
+            i += 1;
+        }
+
+        for i in i..knots_len_clamped {
+            let k = &knots[i];
+            if k.is_remove == false {
+                if k.is_corner == true {
+                    corner_indices.push(k_index);
+                }
+                k_index += 1;
+            }
+        }
+
+        if !is_cyclic {
+            if knots_len > 1 {
+                corner_indices.push(k_index);
+                k_index += 1;
+            } else {
+                corner_indices.push(0);
+            }
+        }
+
+        debug_assert!(k_index == knots_len_remaining);
+    }
 
     // Correct unused handle endpoints - not essential, but nice behavior.
     // For non-cyclic curves, the first knot's incoming handle and the last knot's
@@ -387,5 +426,5 @@ pub fn fit_poly_single_with_corners(
         }
     }
 
-    (cubic_array, orig_indices)
+    (cubic_array, orig_indices, corner_indices)
 }

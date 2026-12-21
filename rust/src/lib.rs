@@ -40,12 +40,12 @@ pub unsafe extern "C" fn curve_fit_cubic_to_points_refit_db(
     r_corner_index_len: *mut c_uint,
 ) -> i32 {
     // Validate inputs
-    if points.is_null() || points_len < 2 || dims < 2 {
+    if points.is_null() || points_len == 0 || dims < 2 {
         return -1;
     }
 
     let dims_usize = dims as usize;
-    let is_cyclic = (calc_flag & CURVE_FIT_CALC_CYCLIC) != 0;
+    let is_cyclic = (calc_flag & CURVE_FIT_CALC_CYCLIC) != 0 && (points_len > 2);
     let use_high_quality = (calc_flag & CURVE_FIT_CALC_HIGH_QUALITY) != 0;
 
     // Create a slice view directly from the C pointer (zero-copy).
@@ -63,7 +63,7 @@ pub unsafe extern "C" fn curve_fit_cubic_to_points_refit_db(
     };
 
     // Call the Rust implementation
-    let (result, orig_indices) = fit_poly_single_with_corners(
+    let (result, orig_indices, corner_indices) = fit_poly_single_with_corners(
         points_slice,
         dims_usize,
         is_cyclic,
@@ -120,12 +120,29 @@ pub unsafe extern "C" fn curve_fit_cubic_to_points_refit_db(
         *r_cubic_orig_index = orig_index_ptr;
     }
 
-    // Corner indices (not yet fully implemented)
+    // Allocate and fill corner index array
     if !r_corner_index_array.is_null() {
-        *r_corner_index_array = ptr::null_mut();
+        if corner_indices.is_empty() {
+            *r_corner_index_array = ptr::null_mut();
+        } else {
+            let corner_index_ptr = libc::malloc(corner_indices.len() * std::mem::size_of::<c_uint>()) as *mut c_uint;
+            if corner_index_ptr.is_null() {
+                libc::free(cubic_array_ptr as *mut libc::c_void);
+                if !r_cubic_orig_index.is_null() {
+                    libc::free(*r_cubic_orig_index as *mut libc::c_void);
+                    *r_cubic_orig_index = ptr::null_mut();
+                }
+                return -1;
+            }
+            let corner_index_slice = std::slice::from_raw_parts_mut(corner_index_ptr, corner_indices.len());
+            for (i, idx) in corner_index_slice.iter_mut().enumerate() {
+                *idx = corner_indices[i] as c_uint;
+            }
+            *r_corner_index_array = corner_index_ptr;
+        }
     }
     if !r_corner_index_len.is_null() {
-        *r_corner_index_len = 0;
+        *r_corner_index_len = corner_indices.len() as c_uint;
     }
 
     0
@@ -152,7 +169,7 @@ pub unsafe extern "C" fn curve_fit_cubic_to_points_refit_fl(
     r_corner_index_len: *mut c_uint,
 ) -> i32 {
     // Convert float inputs to double, call double version, convert back
-    if points.is_null() || points_len < 2 || dims < 2 {
+    if points.is_null() || points_len == 0 || dims < 2 {
         return -1;
     }
 
